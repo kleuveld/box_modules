@@ -125,3 +125,117 @@ stacked_bar_plot_wur <- function(df, fill, by, textsize = 20,
      labs(!!!labs)
 
  }
+
+
+box::use(
+  gg = ggplot2,
+  rlang[as_name, as_label, list2]
+)
+
+palette_wur_primary <- c(
+  "#FBF6E5",
+  "#97C600",
+  "#002B47",
+  "#004D00"
+)
+
+palette_wur_secondary <- c(
+  "#008A00",
+  "#88C9E4",
+  "#F47C00",
+  "#661118",
+  "#EECF00",
+  "#FFAAAE"
+)
+
+wur_theme <- function() {
+  gg$theme(
+    text = gg$element_text(family = "Verdana", colour = palette_wur_primary[3]),
+    plot.title.position = "plot",
+    plot.title = gg$element_text(face = "bold"),
+    panel.background = gg$element_rect(fill = palette_wur_primary[1], colour = NA),
+    strip.background = gg$element_rect(fill = palette_wur_primary[1], colour = NA)
+  )
+}
+
+pal_wur <- function(n) {
+  rep(palette_wur_secondary, length.out = n)
+}
+
+scale_colour_wur <- function(...) {
+  gg$discrete_scale(
+    aesthetics = "colour",
+    palette = pal_wur,
+    ...
+  )
+}
+
+get_labels <- function() {
+  structure(list(), class = "auto_axis_labels")
+}
+
+label_or_name <- function(data, aes_quosure) {
+  nm <- tryCatch(as_name(aes_quosure), error = function(e) NULL)
+  if (!is.null(nm) && nm %in% names(data)) {
+    lab <- attr(data[[nm]], "label", exact = TRUE)
+    if (!is.null(lab) && nzchar(lab)) return(lab)
+    return(nm)
+  }
+  as_label(aes_quosure)
+}
+
+ggplot_add.auto_axis_labels <- function(object, plot, object_name) {
+  data <- plot$data
+  if (is.null(data)) return(plot)
+
+  get_aes <- function(aes_name) {
+    if (!is.null(plot$mapping[[aes_name]])) return(plot$mapping[[aes_name]])
+    for (ly in plot$layers) {
+      if (!is.null(ly$mapping[[aes_name]])) return(ly$mapping[[aes_name]])
+    }
+    NULL
+  }
+
+  x_map <- get_aes("x")
+  y_map <- get_aes("y")
+  colour_map <- get_aes("colour")
+  fill_map <- get_aes("fill")
+
+  auto_x <- if (!is.null(x_map)) label_or_name(data, x_map) else gg$waiver()
+  auto_y <- if (!is.null(y_map)) label_or_name(data, y_map) else gg$waiver()
+  auto_colour <- if (!is.null(colour_map)) label_or_name(data, colour_map) else gg$waiver()
+  auto_fill <- if (!is.null(fill_map)) label_or_name(data, fill_map) else gg$waiver()
+
+  current <- plot$labels
+  x_final <- if (!is.null(current$x)) current$x else auto_x
+  y_final <- if (!is.null(current$y)) current$y else auto_y
+  colour_final <- if (!is.null(current$colour)) current$colour else auto_colour
+  fill_final <- if (!is.null(current$fill)) current$fill else auto_fill
+
+  plot + gg$labs(
+    x = x_final,
+    y = y_final,
+    colour = colour_final,
+    fill = fill_final
+  )
+}
+
+
+
+# Ensure S3 dispatch works from module namespace
+registerS3method(
+  "ggplot_add",
+  "auto_axis_labels",
+  ggplot_add.auto_axis_labels,
+  envir = asNamespace("ggplot2")
+)
+
+box::export(
+  stacked_bar_plot,
+  stacked_bar_plot_wur,
+  palette_wur_primary,
+  palette_wur_secondary,
+  wur_theme,
+  scale_colour_wur,
+  get_labels
+)

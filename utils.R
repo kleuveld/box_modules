@@ -172,6 +172,37 @@ truncate_sample <- function(x, min = NULL, max = NULL, group = 1) {
 }
 
 
+set_var_label <- function(data, ..., .missing = c("message", "ignore", "warning", "error")) {
+
+  box::use(
+    rlang[as_name, as_label, list2]
+  )
+
+  .missing <- match.arg(.missing)
+
+
+  labels <- list2(...)
+  if (is.null(names(labels)) || any(names(labels) == "")) {
+    stop("All labels must be named, e.g. set_var_label(data, x = 'X label').")
+  }
+
+  for (nm in names(labels)) {
+    if (!nm %in% names(data)) {
+      txt <- sprintf("Column '%s' not found in data; skipped.", nm)
+      switch(
+        .missing,
+        ignore = NULL,
+        message = message(txt),
+        warning = warning(txt, call. = FALSE),
+        error = stop(sprintf("Column '%s' not found in data.", nm), call. = FALSE),
+      )
+      next
+    }
+    attr(data[[nm]], "label") <- labels[[nm]]
+  }
+
+  data
+}
 
 
 ##########################
