@@ -77,14 +77,15 @@ load_data <- function(
     read_excel(xlsform,
                sheet = "choices",
                guess_max = 5000) %>% 
-    filter(!is.na(list_name)) 
+    rename(any_of(c("list name" = "list_name"))) %>%
+    filter(!is.na(`list name`)) 
 
   labels <-  
     xls_form_choices %>%
-    distinct(list_name) %>%
-    pull(list_name, name = list_name) %>% 
+    distinct(`list name`) %>%
+    pull(`list name`, name = `list name`) %>% 
     map( ~ xls_form_choices %>%
-           filter(list_name == .x ) %>%
+           filter(`list name` == .x ) %>%
            with(list(name = name, label = `label::English (en)`)))
 
 
@@ -385,6 +386,8 @@ separate_labelled <- function(df, var, choices, labelset, labels = NULL, prefix 
 
   choiceset <-
     choices %>% 
+    #odk accepts both "list name" and "list_name", but we need a consistent name here
+    rename(any_of(c("list name" = "list_name"))) %>%
     filter(`list name` == labelset)
 
   create_var <- function(value){
