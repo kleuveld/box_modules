@@ -28,9 +28,9 @@ load_data <- function(
         paste0("/",table_name,"/")
       }
 
-    # clean the form schema, so that the path colum contains the variable
+    # clean the form schema, so that the path column contains the variable
     # names as they are in the CSVs and names are unique
-    form_schema_cleaned <-   
+    form_schema_cleaned <-
       form_schema %>% 
       filter(str_detect(path, filter_string)) %>% 
       mutate(path = sub(paste0(".*?", filter_string), "", path)) %>% 
@@ -84,9 +84,16 @@ load_data <- function(
     xls_form_choices %>%
     distinct(`list name`) %>%
     pull(`list name`, name = `list name`) %>% 
-    map( ~ xls_form_choices %>%
-           filter(`list name` == .x ) %>%
-           with(list(name = name, label = `label::English (en)`)))
+    map( 
+      ~xls_form_choices %>%
+        filter(`list name` == .x ) %>%
+        {
+          list(
+            name = .$name,
+            label = .[[value_labels]]
+          )
+        }
+    )
 
 
 
