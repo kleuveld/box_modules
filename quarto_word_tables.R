@@ -22,11 +22,11 @@ knit_print.flextable <- function(x, ...) {
     str <- flextable:::to_html(x, type = "table")
     str <- knitr:::asis_output(str)
   } else if (!is.null(getOption("xaringan.page_number.offset"))) {
-    str <- knit_to_html:::knit_to_html(x, bookdown = FALSE, quarto = FALSE)
+    str <- knitr:::knit_to_html(x, bookdown = FALSE, quarto = FALSE)
     str <- knitr:::asis_output(str, meta = flextable:::html_dependencies_list(x))
   } else if (knitr:::is_html_output(excludes = "gfm")) {
-    str <- knit_to_html:::knit_to_html(x, bookdown = is_bookdown, quarto = is_quarto)
-    str <- knit_to_html:::raw_html(str, meta = flextable:::html_dependencies_list(x))
+    str <- knitr:::knit_to_html(x, bookdown = is_bookdown, quarto = is_quarto)
+    str <- knitr:::raw_html(str, meta = flextable:::html_dependencies_list(x))
   } else if (knitr:::is_latex_output()) {
     str <- flextable:::knit_to_latex(x, bookdown = is_bookdown, quarto = is_quarto)
     str <- flextable:::raw_latex(
