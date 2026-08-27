@@ -1,6 +1,6 @@
 
 load_data <- function(
-    data_loc,form_id,form_schema = ruODK::form_schema(),xlsform) {
+    data_loc,form_id,form_schema = ruODK::form_schema(),xlsform,suppress_warnings = TRUE, value_labels = NULL) {
 
   box::use(r/core[...])  
   box::use(dplyr[...])
@@ -14,40 +14,86 @@ load_data <- function(
   box::use(janitor[...])
 
 
-  # Fetch form schema
-  #form_schema <- ruODK::form_schema()
+  # load csv, making sure to remove group names from variable names and set column types
+  # all this is based on info from the form schema
+  # note that this means that all calculate fields are imported as text.
+  import_csv <- function(data_loc, file_name, table_name) {
 
-  # get all the group names from the schema, so we can remove them from varnames
-  group_names <- 
-   form_schema %>%
-   filter(type == "structure") %>%
-   pull(name)
+    # we need to filter the schema based on the table name
+    # but for the main table we simply take the root
+    filter_string <- 
+      if (table_name == "main"){
+        "/" 
+      } else {
+        paste0("/",table_name,"/")
+      }
 
-  clean_names <- function(df, group_names) {
+    # clean the form schema, so that the path column contains the variable
+    # names as they are in the CSVs and names are unique
+    form_schema_cleaned <-
+      form_schema %>% 
+      filter(str_detect(path, filter_string)) %>% 
+      mutate(path = sub(paste0(".*?", filter_string), "", path)) %>% 
+      filter(type != "structure") %>%
+      mutate(path = str_replace_all(path,"/","-")) %>%
+      mutate(name =  make_clean_names(name)) 
 
-    #remove group names using a regex containing all the group names
-    pattern <- paste(paste0(group_names,"_?"), collapse = "|")
-    colnames(df) <- gsub(pattern, "", colnames(df))
 
-    # make sure colnames are unique
-    colnames(df) <- make_clean_names(colnames(df), unique_sep = "_")
-    
-    return(df)
+    # save a named vector for renaming variables
+    name_map <-
+      form_schema_cleaned %>% 
+      pull(path, name = name)
+
+    # save a named vector for setting column types
+    type_map <-
+      form_schema_cleaned %>% 
+      mutate(type= case_when(
+                    type == "binary" ~ "l",
+                    type == "date" ~ "D",
+                    type == "dateTime" ~ "D",
+                    type == "decimal" ~ "d",
+                    type == "geopoint" ~ "c",
+                    type == "int" ~ "i",
+                    TRUE ~ "c")) %>%
+      pull(type, name = path)
+
+    # read csv and apply mappings
+    read_csv(here(data_loc, file_name),
+              col_types = type_map) %>%
+      # the above command will produce a lot of warning for variables that are present
+      # in the type_map, but not in the data. 
+      # since the type_map for 'main' contains all variables this was annoying
+      (\(x) if (suppress_warnings) suppressWarnings(x) else x)() %>% 
+      rename(any_of(name_map)) %>% 
+      # old versions renamed KEY and PARENT_KEY to key and parent_key
+      # to preserve compatibility, we do the same here
+      rename_with(tolower,any_of(c("KEY","PARENT_KEY")))
+
   }
+
 
   # label definition
   xls_form_choices <- 
     read_excel(xlsform,
-               sheet = "choices") %>% 
-    filter(!is.na(list_name)) 
+               sheet = "choices",
+               guess_max = 5000) %>% 
+    rename(any_of(c("list name" = "list_name"))) %>%
+    filter(!is.na(`list name`)) 
 
   labels <-  
-   xls_form_choices %>%
-    distinct(list_name) %>%
-    pull(list_name, name = list_name) %>% 
-    map( ~ xls_form_choices %>%
-           filter(list_name == .x ) %>%
-           with(list(name = name, label = `label::English (en)`)))
+    xls_form_choices %>%
+    distinct(`list name`) %>%
+    pull(`list name`, name = `list name`) %>% 
+    map( 
+      ~xls_form_choices %>%
+        filter(`list name` == .x ) %>%
+        {
+          list(
+            name = .$name,
+            label = .[[value_labels]]
+          )
+        }
+    )
 
 
 
@@ -87,31 +133,121 @@ load_data <- function(
     df
   }
 
+
+  
+  # this function generates dummies for select mutliple variables
+  label_select_multiple <- function(df, value_labels = NULL) {
+
+    # load form definition and find out which vars are select_multiple
+    # survey <- read_excel(xlsform_path, sheet = "survey") 
+    #choices <- read_excel(xlsform_path, sheet = "choices")
+
+    vars <- 
+      xls_form_survey %>%
+      filter(str_detect(type, "^select_multiple")) %>% 
+      pull(name) %>%
+      intersect(names(df))
+
+    # then loop over all vars found to generate dummies for each them
+    for (var in vars) {
+      
+      # get the name labelset for this variable
+      labelset <- 
+        xls_form_survey %>%
+        filter(name == var) %>% 
+        mutate(type = str_replace(type, "select_multiple ","")) %>% 
+        pull(type)
+
+      # get the choices
+      choiceset <-
+        xls_form_choices %>%
+        rename(any_of(c("list name" = "list_name"))) %>%
+        filter(`list name` == labelset)
+
+      # this function creates one variable for one value
+      create_var <- function(value){
+      
+        # we can use simply the values, or a user-supplied label to generate var names
+        if (!is.null(value_labels)){
+          value_label <-
+            choiceset %>%
+            filter(as.character(name) == as.character(value)) %>%
+            pull(any_of(value_labels))
+        } else {
+          value_label <- value
+        }
+
+        new_var_name <- paste0(var, "_", value_label)
+      
+        # this is just a dummy variable, 1 if it the value is found in the var
+        tibble("{new_var_name}" := 1 * str_detect( df[[var]], paste0("(^| )", value, "( |$)")))
+
+      } 
+
+      # create variable for each of the choices
+      new_cols <- 
+          choiceset %>%
+          pull(name) %>%
+          map( ~create_var(.x)) %>%
+          bind_cols()
+
+      # we need the names to do the ordering
+      new_names <- names(new_cols)
+      
+      # bind all columns to the dataset, and order them after the original var
+      df <- 
+        bind_cols(
+          df,
+          new_cols
+        ) %>%
+        relocate(all_of(new_names), .after = all_of(var))
+    }
+    df
+  }
+  drop_notes <- function(df, xlsform_survey) {
+    notes <- 
+      xls_form_survey %>%
+      filter(type == "note") %>%
+      pull(name)
+
+    df %>% select(-any_of(notes)) 
+
+
+  }
+
   table_names <-
    c("main",
-      form_schema %>%
-      filter(type == "repeat") %>%
-      pull(name))
+     form_schema %>%
+     filter(type == "repeat") %>%
+     pull(name)
+    )
 
 
   file_names <- 
-      paste0(c(form_id,
-               paste(form_id,
-                     table_names[2:length(table_names)],sep ="-")),
-            ".csv")
-
+    if(length(table_names) == 1) {
+      paste0(form_id,".csv")
+    } else {
+    paste0(c(form_id,
+              paste(form_id,
+                    table_names[2:length(table_names)],sep ="-")),
+          ".csv")
+    }
 
   all_data <-
   file_names %>%
     set_names(table_names) %>%
-    map(~ read_csv(here(data_loc,.x))) %>%
-    map( ~ clean_names(.x,group_names)) %>%
-    map(~ label_select_one(.x,labels = labels, vars = select_one))
+    #map(~ read_csv(here(data_loc,.x), guess_max = 1000000)) %>%
+    #imap( ~ clean_names(.x,.y)) %>%
+    imap( ~ import_csv(data_loc,.x,.y)) %>%
+    map(~ label_select_one(.x, labels = labels, vars = select_one)) %>%
+    map(~ label_select_multiple(.x, value_labels = value_labels)) %>%
+    map(~ drop_notes(.x,xlsform_survey))
+
+  
 
 
+  return(all_data)
 
-
-    return(all_data)
 }
 
 
@@ -257,6 +393,8 @@ separate_labelled <- function(df, var, choices, labelset, labels = NULL, prefix 
 
   choiceset <-
     choices %>% 
+    #odk accepts both "list name" and "list_name", but we need a consistent name here
+    rename(any_of(c("list name" = "list_name"))) %>%
     filter(`list name` == labelset)
 
   create_var <- function(value){
